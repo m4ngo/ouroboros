@@ -110,7 +110,10 @@ public class StateHandler : MonoBehaviour
     [SerializeField] private Vector2Int facingDir;
 
     private int randWalkStuckTimer = 0;
-    private int randWalk;
+    private int randWalk; // > 0 while the exhaustive walker is running
+    private HashSet<int> visited = new HashSet<int>();  // hashes of states already expanded
+    private List<int> nextDir = new List<int>();         // per boardHistory depth: next direction index (0-3) to try
+    private static bool autoExplore = false;             // survives scene loads: start the walker automatically in the next level
 
     public bool HasSnakePos(Vector2Int pos)
     {
@@ -133,6 +136,11 @@ public class StateHandler : MonoBehaviour
         DatasetCollector.Instance.NewLevel();
 
         UpdateBoardState(facingDir);
+
+        if (autoExplore)
+        {
+            randWalk = 1;
+        }
     }
 
     private void InitializeBoard()
@@ -190,11 +198,8 @@ public class StateHandler : MonoBehaviour
         {
             if (randWalk > 0)
             {
-                for (int i = 0; i < 1000; ++i)
-                {
-                    Undo();
-                }
-                randWalkStuckTimer = 0;
+                // Step back off the win state and keep exploring the parent's other branches
+                Undo();
                 GUIManager.Instance.SetPage("game");
             }
             return;
@@ -231,28 +236,56 @@ public class StateHandler : MonoBehaviour
         dir.x = Input.GetKeyDown(KeyCode.RightArrow) ? 1 : Input.GetKeyDown(KeyCode.LeftArrow) ? -1 : 0;
         dir.y = Input.GetKeyDown(KeyCode.UpArrow) ? 1 : Input.GetKeyDown(KeyCode.DownArrow) ? -1 : 0;
 
-        // random walker
+        // exhaustive walker: depth-first search over every reachable state, using boardHistory as the stack
         if (Input.GetKeyDown(KeyCode.Space))
         {
-            randWalk = 10000;
+            while (boardHistory.Count > 1)
+            {
+                Undo();
+            }
+            visited.Clear();
+            nextDir.Clear();
+            randWalk = 1;
+            autoExplore = true;
             Application.targetFrameRate = 10000;
         }
 
         if (randWalk > 0)
         {
-            randWalk--;
-            int randDir = UnityEngine.Random.Range(0,4);
-            dir = new Vector2Int(randDir == 0 ? 1 : randDir == 1 ? -1 : 0,
-                                randDir == 2 ? 1 : randDir == 3 ? -1 : 0);
-
-            if (randWalkStuckTimer >= 16)
+            int depth = boardHistory.Count - 1;
+            // drop entries for states that were undone
+            if (nextDir.Count > boardHistory.Count)
             {
-                for (int i = 0; i < 1000; ++i)
+                nextDir.RemoveRange(boardHistory.Count, nextDir.Count - boardHistory.Count);
+            }
+            // first time at this depth: register the state, prune if it was already explored
+            if (nextDir.Count < boardHistory.Count)
+            {
+                nextDir.Add(visited.Add(boardHistory[depth].GetHashCode()) ? 0 : 4);
+            }
+            // all 4 directions tried: backtrack (or finish at the root)
+            if (nextDir[depth] >= 4)
+            {
+                if (depth == 0)
+                {
+                    randWalk = 0;
+                    print($"Exhaustive search complete: {visited.Count} states visited.");
+                    DatasetCollector.Instance.Flush();
+                    autoExplore = GameManager.Instance.HasNextLevel();
+                    if (autoExplore)
+                    {
+                        GameManager.Instance.NextLevel();
+                    }
+                }
+                else
                 {
                     Undo();
                 }
-                randWalkStuckTimer = 0;
+                return;
             }
+            int d = nextDir[depth]++;
+            dir = new Vector2Int(d == 0 ? 1 : d == 1 ? -1 : 0,
+                                 d == 2 ? 1 : d == 3 ? -1 : 0);
         }
 
         // Prevent moving in two directions at once, in case of frame perfect input

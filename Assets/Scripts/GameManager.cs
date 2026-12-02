@@ -176,6 +176,11 @@ public class GameManager : MonoBehaviour
         }
     }
 
+    public bool HasNextLevel()
+    {
+        return currentLevel >= 0 && currentLevel + 1 < levels.Length;
+    }
+
     public void NextLevel()
     {
         currentLevel++;

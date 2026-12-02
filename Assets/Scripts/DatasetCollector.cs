@@ -60,7 +60,7 @@ public class DatasetCollector : MonoBehaviour
     }
 
     // Merge collected transitions into the dump file of the level they came from.
-    private void Flush()
+    public void Flush()
     {
         if (string.IsNullOrEmpty(lastLevel) || states.Count == 0)
         {
