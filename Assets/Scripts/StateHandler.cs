@@ -6,29 +6,43 @@ using UnityEngine.SceneManagement;
 public class StateHandler : MonoBehaviour
 {
     [System.Serializable]
-    private class BoardState
+    public class BoardState
     {
         public List<Vector2Int> snakePositions;
         public BoardTile[,] boardTiles;
         public int maxSnakeSize;
         public Vector2Int facingDir;
+        public bool isGameover;
 
-        public BoardState(List<Vector2Int> snakePositions, BoardTile[,] boardTiles, int maxSnakeSize, Vector2Int facingDir)
+        public BoardState(List<Vector2Int> snakePositions, BoardTile[,] boardTiles, int maxSnakeSize, Vector2Int facingDir, bool isGameover)
         {
             // Make sure to clone all references! Don't get mutated
             this.snakePositions = new List<Vector2Int>(snakePositions);
             this.boardTiles = CloneBoardTiles(boardTiles);
             this.maxSnakeSize = maxSnakeSize;
             this.facingDir = facingDir;
+            this.isGameover = isGameover;
+        }
+
+        public override int GetHashCode()
+        {
+            unchecked
+            {
+                int h = maxSnakeSize * 31 + facingDir.x * 7 + facingDir.y;
+                h = h * 31 + (isGameover ? 1 : 0);
+                foreach (var p in snakePositions) h = (h * 31 + p.x) * 31 + p.y;
+                foreach (var t in boardTiles)     h = h * 31 + (int)t.type * 2 + (t.isActive ? 1 : 0);
+                return h;
+            }
         }
     }
 
     [System.Serializable]
-    private class BoardTile
+    public class BoardTile
     {
         public enum Type
         {
-            WALL,
+            WALL = 0,
             APPLE,
             PORTAL,
             BONFIRE,
@@ -83,7 +97,7 @@ public class StateHandler : MonoBehaviour
     [SerializeField] private SpriteRenderer boardSprite;
     [SerializeField] private List<BoardState> boardHistory = new List<BoardState>();
     private List<Vector2Int> lanterns = new List<Vector2Int>();
-    private bool gameover = false;
+    // private bool gameover = false;
 
     [Header("Board Init Detector")]
     [SerializeField] private LayerMask boardTileMask;
@@ -94,6 +108,9 @@ public class StateHandler : MonoBehaviour
     [SerializeField] private int maxSnakeSize = 8;
     private SnakeRenderer snake;
     [SerializeField] private Vector2Int facingDir;
+
+    private int randWalkStuckTimer = 0;
+    private int randWalk;
 
     public bool HasSnakePos(Vector2Int pos)
     {
@@ -112,6 +129,9 @@ public class StateHandler : MonoBehaviour
             facingDir = snakePositions[snakePositions.Count - 1] - snakePositions[snakePositions.Count - 2];
         }
         snake.SetPositions(snakePositions, facingDir);
+        
+        DatasetCollector.Instance.NewLevel();
+
         UpdateBoardState(facingDir);
     }
 
@@ -159,10 +179,24 @@ public class StateHandler : MonoBehaviour
         GetInput();
     }
 
+    private bool Gameover()
+    {
+        return boardHistory[boardHistory.Count - 1].isGameover;
+    }
+
     private void GetInput()
     {
-        if (gameover)
+        if (Gameover())
         {
+            if (randWalk > 0)
+            {
+                for (int i = 0; i < 1000; ++i)
+                {
+                    Undo();
+                }
+                randWalkStuckTimer = 0;
+                GUIManager.Instance.SetPage("game");
+            }
             return;
         }
 
@@ -197,6 +231,30 @@ public class StateHandler : MonoBehaviour
         dir.x = Input.GetKeyDown(KeyCode.RightArrow) ? 1 : Input.GetKeyDown(KeyCode.LeftArrow) ? -1 : 0;
         dir.y = Input.GetKeyDown(KeyCode.UpArrow) ? 1 : Input.GetKeyDown(KeyCode.DownArrow) ? -1 : 0;
 
+        // random walker
+        if (Input.GetKeyDown(KeyCode.Space))
+        {
+            randWalk = 10000;
+            Application.targetFrameRate = 10000;
+        }
+
+        if (randWalk > 0)
+        {
+            randWalk--;
+            int randDir = UnityEngine.Random.Range(0,4);
+            dir = new Vector2Int(randDir == 0 ? 1 : randDir == 1 ? -1 : 0,
+                                randDir == 2 ? 1 : randDir == 3 ? -1 : 0);
+
+            if (randWalkStuckTimer >= 16)
+            {
+                for (int i = 0; i < 1000; ++i)
+                {
+                    Undo();
+                }
+                randWalkStuckTimer = 0;
+            }
+        }
+
         // Prevent moving in two directions at once, in case of frame perfect input
         if (dir.sqrMagnitude > 1)
         {
@@ -210,6 +268,7 @@ public class StateHandler : MonoBehaviour
             if (end.x >= boardSize.x || end.y >= boardSize.y || end.x < 0 || end.y < 0)
             {
                 snake.Shake(dir);
+                randWalkStuckTimer++;
                 return;
             }
             if (snakePositions.Contains(end))
@@ -221,10 +280,11 @@ public class StateHandler : MonoBehaviour
                         CheckWinState();
                     }
                 }
-                if (!gameover)
+                if (!Gameover())
                 {
                     snake.Shake(dir);
                 }
+                randWalkStuckTimer++;
                 return;
             }
 
@@ -235,9 +295,11 @@ public class StateHandler : MonoBehaviour
                 {
                     case BoardTile.Type.WALL:
                         snake.Shake(dir);
+                        randWalkStuckTimer++;
                         return;
                     case BoardTile.Type.BONFIRE:
                         snake.Shake(dir);
+                        randWalkStuckTimer++;
                         return;
                     case BoardTile.Type.APPLE:
                         RemoveTile(end);
@@ -259,6 +321,7 @@ public class StateHandler : MonoBehaviour
                 }
             }
 
+            randWalkStuckTimer = 0;
             facingDir = dir;
             snakePositions.Add(end);
 
@@ -287,7 +350,12 @@ public class StateHandler : MonoBehaviour
             }
         }
 
-        gameover = true;
+        UpdateBoardState(Vector2Int.zero, true);
+        if (randWalk > 0)
+        {
+            GUIManager.Instance.SetPage("level_end");
+            return;
+        }
         StartCoroutine(Win());
     }
 
@@ -317,11 +385,15 @@ public class StateHandler : MonoBehaviour
         boardTiles[pos.x, pos.y].SetActive(false);
     }
 
-    private void UpdateBoardState(Vector2Int dir)
+    private void UpdateBoardState(Vector2Int dir, bool win = false)
     {
         CheckLanterns();
         GameManager.Instance.SetSnakeMeter(maxSnakeSize, snakePositions.Count);
-        boardHistory.Add(new BoardState(snakePositions, boardTiles, maxSnakeSize, dir));
+        BoardState b = new BoardState(snakePositions, boardTiles, maxSnakeSize, dir, win);
+        BoardState prior = boardHistory.Count > 0 ? boardHistory[boardHistory.Count - 1] : null;
+
+        DatasetCollector.Instance.Collect(prior, b);
+        boardHistory.Add(b);
     }
 
     private void Undo()
