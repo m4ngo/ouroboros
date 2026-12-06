@@ -22,9 +22,18 @@ public class DatasetCollector : MonoBehaviour
     }
 
     // transitions collected for `lastLevel` that haven't been flushed yet
-    private Dictionary<int, HashSet<int>> states = new Dictionary<int, HashSet<int>>();
+    private Dictionary<string, HashSet<string>> states = new Dictionary<string, HashSet<string>>();
     // the scene the data in `states` belongs to (NOT necessarily the active scene)
     private string lastLevel = "";
+    // hash of the current level's start state (the first state collected after NewLevel)
+    private int? startHash = null;
+
+    // State id used in dump.txt and screenshot names: "s" prefix for the start state, "w" for win states
+    private string Label(StateHandler.BoardState state)
+    {
+        int hash = state.GetHashCode();
+        return $"{(hash == startHash ? "s" : "")}{(state.isGameover ? "w" : "")}{hash}";
+    }
 
     private static string PathFor(string level)
     {
@@ -39,7 +48,7 @@ public class DatasetCollector : MonoBehaviour
     private int Total()
     {
         int total = 0;
-        foreach (HashSet<int> set in states.Values)
+        foreach (HashSet<string> set in states.Values)
         {
             total += set.Count;
         }
@@ -51,6 +60,7 @@ public class DatasetCollector : MonoBehaviour
     {
         Flush(); // dump the previous level's data into the previous level's folder
         lastLevel = SceneManager.GetActiveScene().name;
+        startHash = null;
         print($"Started new level: {lastLevel}");
     }
 
@@ -64,7 +74,7 @@ public class DatasetCollector : MonoBehaviour
     {
         if (string.IsNullOrEmpty(lastLevel) || states.Count == 0)
         {
-            states = new Dictionary<int, HashSet<int>>();
+            states = new Dictionary<string, HashSet<string>>();
             return;
         }
 
@@ -76,37 +86,37 @@ public class DatasetCollector : MonoBehaviour
         string file = $"{dir}/dump.txt";
 
         // merge with existing data so restarts / sessions don't produce duplicate keys
-        Dictionary<int, HashSet<int>> merged = new Dictionary<int, HashSet<int>>();
+        Dictionary<string, HashSet<string>> merged = new Dictionary<string, HashSet<string>>();
         if (File.Exists(file))
         {
             foreach (string line in File.ReadAllLines(file))
             {
                 if (string.IsNullOrWhiteSpace(line)) continue;
                 string[] parts = line.Split(',');
-                int key = int.Parse(parts[0]);
-                if (!merged.ContainsKey(key)) merged[key] = new HashSet<int>();
-                for (int i = 1; i < parts.Length; i++) merged[key].Add(int.Parse(parts[i]));
+                string key = parts[0];
+                if (!merged.ContainsKey(key)) merged[key] = new HashSet<string>();
+                for (int i = 1; i < parts.Length; i++) merged[key].Add(parts[i]);
             }
         }
         foreach (var kv in states)
         {
-            if (!merged.ContainsKey(kv.Key)) merged[kv.Key] = new HashSet<int>();
+            if (!merged.ContainsKey(kv.Key)) merged[kv.Key] = new HashSet<string>();
             merged[kv.Key].UnionWith(kv.Value);
         }
 
-        List<int> keys = new List<int>(merged.Keys);
-        keys.Sort();
+        List<string> keys = new List<string>(merged.Keys);
+        keys.Sort(System.StringComparer.Ordinal);
         List<string> lines = new List<string>();
-        foreach (int key in keys)
+        foreach (string key in keys)
         {
-            List<int> s = new List<int>(merged[key]);
-            s.Sort();
+            List<string> s = new List<string>(merged[key]);
+            s.Sort(System.StringComparer.Ordinal);
             lines.Add(s.Count > 0 ? $"{key},{string.Join(",", s)}" : $"{key}");
         }
         File.WriteAllLines(file, lines);
         print($"Flushed {Total()} transitions to {file}");
 
-        states = new Dictionary<int, HashSet<int>>();
+        states = new Dictionary<string, HashSet<string>>();
     }
 
     public void Collect(StateHandler.BoardState prior, StateHandler.BoardState next)
@@ -116,23 +126,28 @@ public class DatasetCollector : MonoBehaviour
             Directory.CreateDirectory(Path());
         }
 
-        int nextHash = next.GetHashCode();
-        print($"{Total()} collected. {(prior == null ? "null" : prior.GetHashCode().ToString())} -> {nextHash}");
+        if (prior == null) // first turn case: this is the level's start state
+        {
+            startHash = next.GetHashCode();
+        }
+
+        string nextLabel = Label(next);
+        print($"{Total()} collected. {(prior == null ? "null" : Label(prior))} -> {nextLabel}");
 
         // CaptureScreenshot renders at end of frame, so only `next` is what's on screen now.
         // `prior` was already captured as `next` on the previous call (or the first-turn call).
-        ScreenCapture.CaptureScreenshot($"{Path()}/{nextHash}.png");
+        ScreenCapture.CaptureScreenshot($"{Path()}/{nextLabel}.png");
 
         if (prior == null) // first turn case
         {
             return;
         }
 
-        int priorHash = prior.GetHashCode();
-        if (!states.ContainsKey(priorHash))
+        string priorLabel = Label(prior);
+        if (!states.ContainsKey(priorLabel))
         {
-            states.Add(priorHash, new HashSet<int>());
+            states.Add(priorLabel, new HashSet<string>());
         }
-        states[priorHash].Add(nextHash);
+        states[priorLabel].Add(nextLabel);
     }
 }
