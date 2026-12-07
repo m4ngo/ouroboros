@@ -25,6 +25,8 @@ public class DatasetCollector : MonoBehaviour
     private Dictionary<string, HashSet<string>> states = new Dictionary<string, HashSet<string>>();
     // the scene the data in `states` belongs to (NOT necessarily the active scene)
     private string lastLevel = "";
+    // path of the most recently requested screenshot (written asynchronously at end of frame)
+    public string LastScreenshot { get; private set; }
     // hash of the current level's start state (the first state collected after NewLevel)
     private int? startHash = null;
 
@@ -136,7 +138,8 @@ public class DatasetCollector : MonoBehaviour
 
         // CaptureScreenshot renders at end of frame, so only `next` is what's on screen now.
         // `prior` was already captured as `next` on the previous call (or the first-turn call).
-        ScreenCapture.CaptureScreenshot($"{Path()}/{nextLabel}.png");
+        LastScreenshot = $"{Path()}/{nextLabel}.png";
+        ScreenCapture.CaptureScreenshot(LastScreenshot);
 
         if (prior == null) // first turn case
         {

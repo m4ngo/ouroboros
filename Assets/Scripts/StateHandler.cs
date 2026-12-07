@@ -120,7 +120,7 @@ public class StateHandler : MonoBehaviour
         return snakePositions.Contains(pos);
     }
 
-    private void Start()
+    private System.Collections.IEnumerator Start()
     {
         // Initialize board
         InitializeBoard();
@@ -135,10 +135,24 @@ public class StateHandler : MonoBehaviour
         
         DatasetCollector.Instance.NewLevel();
 
+        DateTime requested = DateTime.UtcNow;
         UpdateBoardState(facingDir);
 
         if (autoExplore)
         {
+            // wait until the start state's screenshot is on disk (or 2s pass) so the walker's
+            // first move can't replace the pending capture
+            string shot = DatasetCollector.Instance.LastScreenshot;
+            float timeout = Time.realtimeSinceStartup + 2f;
+            do
+            {
+                yield return null;
+            } while (!(System.IO.File.Exists(shot) && System.IO.File.GetLastWriteTimeUtc(shot) >= requested)
+                     && Time.realtimeSinceStartup < timeout);
+            if (Time.realtimeSinceStartup >= timeout)
+            {
+                Debug.LogWarning($"Start screenshot {shot} not written after 2s, starting walker anyway.");
+            }
             randWalk = 1;
         }
     }
